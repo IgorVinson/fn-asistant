@@ -1518,6 +1518,12 @@ async function processOrderInternal(orderLink) {
       return null;
     }
 
+    if (eligibilityResult.scheduleNote) {
+      telegramBot.sendMessage(
+        `🔀 ${normalizedData.platform} #${normalizedData.id} fits only if you use a booked job's arrival window. If you get it:\n${eligibilityResult.scheduleNote}`
+      );
+    }
+
     // Process the order based on eligibility
     if (eligibilityResult.eligible) {
       logger.info(

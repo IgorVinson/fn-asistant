@@ -21,7 +21,7 @@ export async function fetchWMBusy() {
         const end = a.end instanceof Date && !isNaN(a.end.getTime())
           ? roundToMinute(a.end)
           : new Date(start.getTime() + 4 * 60 * 60 * 1000);
-        return { start, end, summary: a.summary || "WM Assignment" };
+        return { start, end, summary: a.summary || "WM Assignment", ...(a.flexible ? { flexible: a.flexible } : {}) };
       });
 
     logger.info(

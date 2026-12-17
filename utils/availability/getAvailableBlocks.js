@@ -71,7 +71,7 @@ export function computeFreeBlocks({
   return allFreeBlocks;
 }
 
-function parseWorkHours() {
+export function parseWorkHours() {
   const [wsH, wsM] = CONFIG.TIME.WORK_START_TIME.split(":").map(Number);
   const [weH, weM] = CONFIG.TIME.WORK_END_TIME.split(":").map(Number);
   return {
@@ -154,7 +154,7 @@ function computeFreeBlocksForDay(dayStart, dayEnd, mergedBusy, bufferMs) {
   }
 
   const finalStart = cursor + (cursor === dayStart ? 0 : bufferMs);
-  if (finalStart <= dayEnd) {
+  if (finalStart < dayEnd) {
     freeBlocks.push({
       start: new Date(finalStart),
       end: new Date(dayEnd),

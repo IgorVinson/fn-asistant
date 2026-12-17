@@ -1,7 +1,15 @@
 import { CONFIG } from "../config.js";
 import logger from "./logger.js";
 import { findBlockedKeyword } from "./blockedKeywords.js";
-import { getAvailableBlocks } from "./availability/getAvailableBlocks.js";
+import {
+  computeFreeBlocks,
+  getAvailableBlocks,
+  parseWorkHours,
+} from "./availability/getAvailableBlocks.js";
+import {
+  buildFlexibleScenarios,
+  describeFlexiblePlacements,
+} from "./availability/flexibleBookings.js";
 import { findFitBlock } from "./availability/findFitBlock.js";
 import { decideFitAction } from "./availability/decideFitAction.js";
 import { classifyAvailabilityError } from "./availability/availabilityError.js";
@@ -308,14 +316,59 @@ function isSameDay(a, b) {
 }
 
 export async function checkAvailabilityNew(workOrder, loadBlocks = getAvailableBlocks) {
-  const woDateString = getWorkOrderLocalDate(workOrder);
-  const { free: availableBlocks, busy: busyBlocks } = await loadBlocks({
-    date: woDateString,
+  const capacity = getBookingCapacity(workOrder);
+  const { free, busy } = await loadBlocks({
+    date: getWorkOrderLocalDate(workOrder),
     daysToCheck: AVAILABILITY_LOOKAHEAD_DAYS,
     withBusy: true,
-    capacity: getBookingCapacity(workOrder),
+    capacity,
   });
 
+  const base = evaluateFit(workOrder, free, busy);
+  if (base.fitDecision.action === "APPLY") return base;
+
+  // Not free at the requested time as-is: see whether a booked job with an
+  // arrival window can start earlier/later inside that window to make room.
+  const requestedDay = new Date(workOrder.time.start);
+  const { startMinutes, endMinutes } = parseWorkHours();
+  const [y, m, d] = getWorkOrderLocalDate(workOrder).split("-").map(Number);
+  const candidates = buildFlexibleScenarios(busy, requestedDay, {
+    workEndMinutes: endMinutes,
+    gapMinutes: CONFIG.TIME.ARRIVAL_WINDOW_AFTER_JOB_MINUTES,
+  }).map(scenario => {
+    const scenarioFree = computeFreeBlocks({
+      startDate: new Date(y, m - 1, d),
+      daysToCheck: AVAILABILITY_LOOKAHEAD_DAYS,
+      busyBlocks: scenario.busy,
+      workStartMinutes: startMinutes,
+      workEndMinutes: endMinutes,
+      bufferMinutes: CONFIG.TIME.BUFFER_MINUTES,
+      capacity,
+    });
+    return { ...evaluateFit(workOrder, scenarioFree, scenario.busy), scenario };
+  });
+
+  const isSameDayCounter = result =>
+    result.fitDecision.action === "COUNTER_DATES" &&
+    isSameDay(result.fitDecision.counterDate.start, requestedDay);
+  const chosen =
+    candidates.find(c => c.fitDecision.action === "APPLY") ||
+    (isSameDayCounter(base) ? null : candidates.find(isSameDayCounter));
+  if (!chosen) return base;
+
+  const { scenario, ...result } = chosen;
+  const fit = result.fitDecision.action === "APPLY" ? result.fitResult : result.shiftedResult;
+  const scheduleNote = describeFlexiblePlacements(scenario.placements, fit.start, fit.end);
+  logger.info(
+    `Fits by using the arrival window of a booked job: ${scheduleNote}`,
+    workOrder.platform,
+    workOrder.id
+  );
+  return { ...result, scheduleNote };
+}
+
+function evaluateFit(workOrder, availableBlocks, busyBlocks) {
+  const woDateString = getWorkOrderLocalDate(workOrder);
   const travelMin = calculateTravelMinutes(workOrder);
   const arrivalOptions = {
     busyBlocks,
@@ -699,6 +752,7 @@ async function evaluateEligibilityInternal(workOrder, availabilityCtx) {
         availabilityCtx.computed = true;
         availabilityCtx.availableBlocks = availabilityFitResult.availableBlocks;
         availabilityCtx.busyBlocks = availabilityFitResult.busyBlocks;
+        availabilityCtx.scheduleNote = availabilityFitResult.scheduleNote;
       }
     } catch (err) {
       logger.info(
@@ -871,6 +925,9 @@ async function isEligibleForApplication(workOrder) {
   }
   const availabilityCtx = {};
   const result = await evaluateEligibilityInternal(workOrder, availabilityCtx);
+  if (availabilityCtx.scheduleNote && (result.eligible || result.counterOffer)) {
+    result.scheduleNote = availabilityCtx.scheduleNote;
+  }
   if (availabilityCtx.computed) {
     result._availabilitySnapshot = {
       availableBlocks: availabilityCtx.availableBlocks,

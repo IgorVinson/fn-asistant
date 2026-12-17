@@ -343,6 +343,10 @@ export async function fetchWMAssignments() {
         start: earliestStart,
         end: end,
         summary: `🔧 ${a.title || "WM Assignment"} (WM)`,
+        // Only movable when the labor is known; a guessed duration could overbook.
+        ...(hoursMap[a.id] && latestStart > earliestStart
+          ? { flexible: { earliestStart, latestStart, laborMs: hours * 60 * 60 * 1000 } }
+          : {}),
       };
     })
     .filter(Boolean);
